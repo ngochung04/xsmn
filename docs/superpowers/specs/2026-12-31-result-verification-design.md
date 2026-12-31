@@ -31,17 +31,13 @@ This cannot reach 100% certainty: the provincial lottery companies are the origi
 
 ### Sources
 
-| Order | Source | When it is read |
-|-------|--------|-----------------|
-| 1 | `minhngoc.net.vn` | always |
-| 2 | `xoso.com.vn` | always |
-| 3 | `az24.vn` | when 1 and 2 do not settle every province |
+`minhngoc.net.vn`, `xoso.com.vn` and `az24.vn`. Every check reads all three at the same time. When no two agree, `minhngoc.net.vn` is preferred.
 
 `xosodaiphat.com` is left out: its markup is nearly identical to `xoso.com.vn`, so the two may share an operator and would not count as independent.
 
 ### Structure check
 
-A source's data for a province counts only if it is complete: 18 numbers, with the right count and digit length for each prize.
+A source's numbers for a prize count only if that prize is complete: the right count and digit length. A province has 18 numbers in total.
 
 | Prize | g8 | g7 | g6 | g5 | g4 | g3 | g2 | g1 | db |
 |-------|----|----|----|----|----|----|----|----|----|
@@ -52,34 +48,40 @@ A day needs 3 provinces, or 4 on Saturday.
 
 ### Agreement
 
-- Compare province by province, after normalizing names (`TP. HCM` and `Hồ Chí Minh` are the same province).
+- Compare prize by prize within each province, after normalizing names (`TP. HCM` and `Hồ Chí Minh` are the same province).
 - Within a prize, order does not matter.
-- A province is settled when two sources have the same 18 numbers. If the third source outvotes `minhngoc`, the agreed numbers are the ones served.
-- A day is verified when every province is settled.
+- A prize is settled when two sources agree on it. If the other two outvote `minhngoc`, their numbers are the ones served.
+- A prize that is not settled yet shows the source that is furthest along.
+- A day is verified when every prize of every province is settled.
 
 ### Storage
 
 Each stored day gains two fields: `verified` (boolean) and `checkedAt` (timestamp).
 
-- An unverified day is kept and served. A request checks it again once `checkedAt` is more than 5 minutes old for today, or 1 hour for older days, one day per request. The longer wait keeps KV writes under the free plan's 1,000 a day if a source is blocked. The day is not deleted, so a source outage never leaves a hole in the 7-day list.
-- An unverified result never overwrites a verified one, and an incomplete page never overwrites a complete day. A verified day changes only when two sources agree on different numbers.
+- An unverified day is kept and served. A request checks it again once `checkedAt` is more than 7 minutes old for today (the cron normally gets there first), or 1 hour for older days, one day per request. The longer wait keeps KV writes under the free plan's 1,000 a day if a source is blocked. The day is not deleted, so a source outage never leaves a hole in the 7-day list.
+- An unverified result never overwrites a verified one, and never one that has more numbers. A verified day changes only when two sources agree on different numbers.
 - Days stored before this change have no `verified` field. They are checked in the background the first time someone opens them.
 
 ### Schedule
 
-- Every 5 minutes from 16:45 to 17:55 ICT until today is verified. Runs after that do nothing.
-- Once at 08:00 ICT, check the previous day again to pick up late corrections.
+- Every 5 minutes from 16:10 to 17:55 ICT, read and compare all three sources until today is verified. Runs after that do nothing. A day can be verified before 16:45 if two sources are already complete.
+- Once at 08:00 ICT, check the previous day again to pick up late corrections, and fill in any recent day that was missed.
 
 This takes two cron triggers in place of the current one.
 
 User requests never wait for verification: the Worker answers with what it has and verifies in the background.
 
+### KV use
+
+- Before 16:10 ICT nobody looks for today's results: requests get the older days, with no site read and no KV write. If yesterday is missing, it is fetched.
+- Every request reads the list from KV (up to 9 reads); it is not kept in memory, so the app always gets what KV has. The free plan allows 100,000 reads a day.
+
 ### App
 
-A line under the results table:
+A small faded, slanted stamp in the selected day's cell of the day bar, centred behind the weekday and date. It fills 80% of the cell's width or height, whichever it reaches first. Other days show none. It takes no space and the text stays on top. The selected cell is pale red instead of solid red, so that the stamp shows:
 
-- verified: `Đã đối chiếu nhiều nguồn`
-- not verified: `Đang đối chiếu, số có thể thay đổi`
+- verified: `Đã đối chiếu`, green
+- not verified: `Chưa đối chiếu`, red
 
 While today's results are unverified and the app is visible and online, it reloads every minute. Installed versions ignore the new fields and keep working.
 

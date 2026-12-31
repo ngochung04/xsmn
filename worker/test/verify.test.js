@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import worker, { verifyDay } from '../src/index.js'
-import { agree, isComplete, parseTable, provinceKey } from '../src/verify.js'
+import { agree, countNumbers, parseTable, provinceKey } from '../src/verify.js'
 
 const WEDNESDAY = '2026-12-30'
 const SATURDAY = '2026-12-26'
@@ -80,10 +80,10 @@ test('parsers read both sites the same way', () => {
   assert.deepEqual(parseTable(az24(list), `>Xổ số miền Nam ${dmy}<`), list)
 })
 
-test('parsers ignore a page for another date, and undrawn results are incomplete', () => {
+test('parsers ignore a page for another date, and undrawn results have no numbers', () => {
   assert.deepEqual(parseTable(xoso(day(3), '29-12-2026'), 'mn_kqngay_30122026_kq'), [])
   const undrawn = xoso(day(3)).replace(/>[\d]+ </g, '>...<')
-  assert.equal(parseTable(undrawn, 'mn_kqngay_30122026_kq').some(isComplete), false)
+  assert.equal(countNumbers(parseTable(undrawn, 'mn_kqngay_30122026_kq')), 0)
 })
 
 test('province names match across sites', () => {
@@ -114,20 +114,40 @@ test('agree: Saturday needs four provinces', () => {
   assert.equal(agree(SATURDAY, [four, four]).verified, true)
 })
 
-test('verifyDay: the third site is read only when the first two do not settle the day', async () => {
-  let asked = sites({ minhngoc: minhngoc(day(1)), 'xoso.com.vn': xoso(day(1)) })
+test('agree: every prize is voted on by itself', () => {
+  // each site has one wrong prize, a different one each time
+  const lists = ['g8', 'g4', 'db'].map((key, i) => {
+    const list = day(1)
+    list[0].prizes[key] = province('x', 7 + i).prizes[key]
+    return list
+  })
+  assert.deepEqual(agree(WEDNESDAY, lists), { provinces: day(1), verified: true })
+})
+
+test('agree: while drawing, shows the site that is furthest along and does not verify', () => {
+  const upTo = (count) =>
+    day(1).map((p) => ({
+      ...p,
+      prizes: Object.fromEntries(Object.entries(p.prizes).map(([k, v], i) => [k, i < count ? v : []])),
+    }))
+  const result = agree(WEDNESDAY, [upTo(2), upTo(5), upTo(3)])
+  assert.equal(result.verified, false)
+  assert.deepEqual(result.provinces, upTo(5))
+  assert.equal(agree(WEDNESDAY, [upTo(9), upTo(9), upTo(3)]).verified, true)
+})
+
+test('verifyDay: reads all three sites every time, and two outvote minhngoc', async () => {
+  let asked = sites({ minhngoc: minhngoc(day(1)), 'xoso.com.vn': xoso(day(1)), az24: az24(day(1)) })
   const store = kv()
   await verifyDay(store.env, WEDNESDAY)
-  assert.deepEqual(asked.sort(), ['minhngoc', 'xoso.com.vn'])
+  assert.deepEqual(asked.sort(), ['az24', 'minhngoc', 'xoso.com.vn'])
   assert.equal(store.day().verified, true)
   assert.equal(store.day().weekday, 'Thứ tư')
   assert.deepEqual(JSON.parse(store.data.get('xsmn:index')), [WEDNESDAY])
 
-  // two sites outvote minhngoc
   asked = sites({ minhngoc: minhngoc(day(9)), 'xoso.com.vn': xoso(day(1)), az24: az24(day(1)) })
   const outvoted = kv()
   await verifyDay(outvoted.env, WEDNESDAY)
-  assert.equal(asked.length, 3)
   assert.equal(outvoted.day().verified, true)
   assert.deepEqual(outvoted.day().provinces, day(1))
 })
@@ -183,28 +203,71 @@ async function run(call) {
   return result
 }
 
-test('cron: idle before the draw closes and once verified, checks yesterday in the morning', async () => {
-  const pages = { minhngoc: minhngoc(day(1)), 'xoso.com.vn': xoso(day(1)) }
-  const cron = (store, name) => run((ctx) => worker.scheduled({ cron: name }, store.env, ctx))
+const cron = (store, name) => run((ctx) => worker.scheduled({ cron: name }, store.env, ctx))
+const list = (store) =>
+  run((ctx) => worker.fetch(new Request('https://api.test/'), store.env, ctx)).then((r) => r.json())
+const AFTERNOON = '*/5 9-10 * * *'
+
+test('cron: compares from the first prize on, stops once verified, checks again next morning', async () => {
+  const early = day(1).map((p) => ({ ...p, prizes: { ...p.prizes, g1: [], db: [] } }))
   const store = kv()
-  let asked = sites(pages)
+  let asked = sites({ minhngoc: minhngoc(early), 'xoso.com.vn': xoso(early), az24: az24(early) })
+
+  at('2026-12-30T16:05:00')
+  await cron(store, AFTERNOON)
+  assert.equal(asked.length, 0)
+
+  at('2026-12-30T16:20:00')
+  await cron(store, AFTERNOON)
+  assert.equal(asked.length, 3)
+  assert.equal(store.day().verified, false)
+  assert.equal(countNumbers(store.day().provinces), 16 * 3)
+
+  // two sites are complete before 16:45: no reason to wait
+  asked = sites({ minhngoc: minhngoc(early), 'xoso.com.vn': xoso(day(1)), az24: az24(day(1)) })
+  at('2026-12-30T16:35:00')
+  await cron(store, AFTERNOON)
+  assert.equal(asked.length, 3)
+  assert.equal(store.day().verified, true)
+  assert.deepEqual(store.day().provinces, day(1))
 
   at('2026-12-30T16:40:00')
-  await cron(store, '*/5 9-10 * * *')
-  assert.equal(asked.length, 0)
-
-  at('2026-12-30T16:45:00')
-  await cron(store, '*/5 9-10 * * *')
-  assert.equal(store.day().verified, true)
-
-  asked = sites(pages)
-  at('2026-12-30T16:50:00')
-  await cron(store, '*/5 9-10 * * *')
-  assert.equal(asked.length, 0)
+  await cron(store, AFTERNOON)
+  assert.equal(asked.length, 3)
 
   at('2026-12-31T08:00:00')
   await cron(store, '0 1 * * *')
-  assert.equal(asked.length, 2)
+  assert.ok(asked.length > 3)
+})
+
+test('list: before 16:10 it reads no site and writes nothing', async () => {
+  const saved = { date: '29/12/2026', provinces: day(1), verified: true }
+  const store = kv({ 'xsmn:index': ['2026-12-29'], 'xsmn:day:2026-12-29': saved })
+  const put = store.env.CACHE.put
+  let writes = 0
+  store.env.CACHE.put = (...args) => (writes++, put(...args))
+  const asked = sites({ minhngoc: minhngoc(day(1)), 'xoso.com.vn': xoso(day(1)), az24: az24(day(1)) })
+
+  at('2026-12-30T09:00:00')
+  assert.deepEqual((await list(store)).days, [saved])
+  assert.deepEqual([asked.length, writes], [0, 0])
+
+  // today shows up on its own even if the cron never ran
+  at('2026-12-30T16:50:00')
+  await list(store)
+  at('2026-12-30T16:51:00')
+  assert.deepEqual((await list(store)).days.map((d) => d.verified), [true, true])
+})
+
+test('list: a day already verified stays verified when a missing yesterday is fetched', async () => {
+  const saved = { date: '30/12/2026', provinces: day(1), verified: true }
+  const store = kv({ 'xsmn:index': [WEDNESDAY], [`xsmn:day:${WEDNESDAY}`]: saved })
+  const page = minhngoc(day(9))
+  sites({ minhngoc: page.replace('30/12/2026', '31/12/2026') + page })
+  at('2027-01-01T09:00:00')
+  const { days } = await list(store)
+  assert.deepEqual(days.map((d) => d.date), ['31/12/2026', '30/12/2026'])
+  assert.deepEqual(days[1], saved)
 })
 
 test('requests: a stored unverified day is served at once and checked in the background', async () => {

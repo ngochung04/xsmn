@@ -1,7 +1,7 @@
 // XSMN proxy + permanent cache. Scrapes minhngoc (no CORS header upstream), serves JSON with CORS.
 // Finished days stay in KV for good and are cross-checked against two more sites (verify.js).
 // Until a day is verified it is still served, and checked again now and then.
-import { agree, CHECKS, isComplete, readCheck } from './verify.js'
+import { agree, CHECKS, countNumbers, readCheck } from './verify.js'
 
 const BASE = 'https://www.minhngoc.net.vn/ket-qua-xo-so/mien-nam'
 const INDEX_KEY = 'xsmn:index'
@@ -9,13 +9,16 @@ const INDEX_MAX = 90
 const RECENT = 7
 const WEEKDAYS = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy']
 const TODAY_TTL = 300
-// how long to wait before checking an unverified day again: today, then older days
-const RECHECK_TODAY_MS = 5 * 60 * 1000
+// how long to wait before a request checks an unverified day again: today, then older days.
+// Today is the cron's job every 5 minutes; requests only step in when a run was missed.
+const RECHECK_TODAY_MS = 7 * 60 * 1000
 const RECHECK_OLDER_MS = 60 * 60 * 1000
 // must match wrangler.jsonc
 const MORNING_CRON = '0 1 * * *'
 // XSMN draws 16:10-16:40 ICT, so anything at or after this minute is final even for today
 const FINAL_MINUTE_ICT = 16 * 60 + 45
+// nothing of today can exist before this minute, so nobody looks for it
+const DRAW_MINUTE_ICT = 16 * 60 + 10
 
 const HEADERS = {
   'access-control-allow-origin': '*',
@@ -66,7 +69,8 @@ export default {
     }
 
     const today = todayIso()
-    const current = await env.CACHE.get(`xsmn:day:${today}`, 'json')
+    const drawing = isPast(today, DRAW_MINUTE_ICT)
+    const current = drawing ? await env.CACHE.get(`xsmn:day:${today}`, 'json') : null
     // once today's draw is final it also lands in the index, so drop it from the older list
     const finals = (await readRecent(env)).filter((day) => toIso(day.date) !== today)
 
@@ -75,9 +79,24 @@ export default {
     if (current) {
       return respond({ days: [current, ...finals].slice(0, RECENT) }, 'hit')
     }
+    // too early for today; when yesterday is missing, carry on and fetch it
+    if (!drawing && finals.length > 0 && toIso(finals[0].date) === addDays(today, -1)) {
+      return respond({ days: finals }, 'hit')
+    }
 
     // checked recently and the draw is not out yet -> do not hit upstream again
     if (await env.CACHE.get(`xsmn:pending:${today}`)) {
+      return respond({ days: finals }, 'pending')
+    }
+
+    // normally the cron has saved today by now; this covers a cron that did not run
+    if (drawing && finals.length > 0) {
+      ctx.waitUntil(
+        Promise.all([
+          env.CACHE.put(`xsmn:pending:${today}`, '1', { expirationTtl: TODAY_TTL }),
+          verifyDay(env, today),
+        ]),
+      )
       return respond({ days: finals }, 'pending')
     }
 
@@ -98,26 +117,30 @@ export default {
         env.CACHE.put(`xsmn:pending:${today}`, '1', { expirationTtl: TODAY_TTL }),
       )
     }
-    return respond({ days: scraped.slice(0, RECENT) }, 'miss')
+    // a day already in KV may be verified, so it wins over the page just read
+    const known = new Map(finals.map((day) => [toIso(day.date), day]))
+    const days = scraped.map((day) => known.get(toIso(day.date)) ?? day)
+    return respond({ days: days.slice(0, RECENT) }, 'miss')
   },
 
-  async scheduled(event, env, ctx) {
+  async scheduled(event, env) {
     const today = todayIso()
     // sites sometimes correct a number overnight, so yesterday is checked again even if verified
     if (event.cron === MORNING_CRON) {
-      ctx.waitUntil(verifyDay(env, addDays(today, -1)))
+      const yesterday = addDays(today, -1)
+      await verifyDay(env, yesterday)
+      // fills in any other recent day that was missed
+      const days = (await scrape()) ?? []
+      await store(env, days.filter((day) => toIso(day.date) !== yesterday))
       return
     }
-    if (!isFinal(today) || (await env.CACHE.get(`xsmn:day:${today}`, 'json'))?.verified) {
-      return
+    // from the first prize until every number is verified, then nothing more is read
+    if (
+      isPast(today, DRAW_MINUTE_ICT) &&
+      !(await env.CACHE.get(`xsmn:day:${today}`, 'json'))?.verified
+    ) {
+      await verifyDay(env, today)
     }
-
-    const days = (await scrape()) ?? []
-    const isToday = (day) => toIso(day.date) === today
-    // fills in any recent day that was missed; today is left to verifyDay, because KV rejects
-    // two writes to one key within a second
-    await store(env, days.filter((day) => !isToday(day)))
-    await verifyDay(env, today, days.find(isToday))
   },
 }
 
@@ -163,45 +186,41 @@ function recheck(env, ctx, days) {
   const due = days.find((day) => {
     const iso = toIso(day.date)
     const wait = iso === today ? RECHECK_TODAY_MS : RECHECK_OLDER_MS
-    return !day.verified && isFinal(iso) && Date.now() - (day.checkedAt ?? 0) > wait
+    return !day.verified && isPast(iso, DRAW_MINUTE_ICT) && Date.now() - (day.checkedAt ?? 0) > wait
   })
   if (due) {
     ctx.waitUntil(verifyDay(env, toIso(due.date)))
   }
 }
 
-// main: that day as already scraped from minhngoc, when the caller has it
-export async function verifyDay(env, iso, main) {
+// reads all three sites at once, compares them and saves the outcome
+export async function verifyDay(env, iso) {
   const dmy = toUrlDate(iso)
-  const [scraped, second] = await Promise.all([
-    main ?? scrape(dmy).then((days) => days?.find((day) => toIso(day.date) === iso)),
-    readCheck(CHECKS[0], dmy),
-  ])
-  const lists = [scraped?.provinces ?? [], second]
-  let result = agree(iso, lists)
-  if (!result.verified) {
-    lists.push(await readCheck(CHECKS[1], dmy))
-    result = agree(iso, lists)
-  }
+  // minhngoc's front page is the one that follows a draw live
+  const main = scrape(iso === todayIso() ? undefined : dmy).then(
+    (days) => days?.find((day) => toIso(day.date) === iso)?.provinces ?? [],
+  )
+  const lists = await Promise.all([main, ...CHECKS.map((check) => readCheck(check, dmy))])
+  const result = agree(iso, lists)
 
   const key = `xsmn:day:${iso}`
   let provinces = result.provinces
   if (!result.verified) {
-    const read = lists.map((list) => list.filter(isComplete).length)
-    console.log(`${iso} not verified, complete provinces per source: ${read}`)
+    console.log(`${iso} not verified, numbers read per site: ${lists.map(countNumbers)}`)
 
     const saved = await env.CACHE.get(key, 'json')
     if (saved?.verified) {
       return
     }
     // show minhngoc's provinces, not extra columns only another site has (they come after)
-    provinces = provinces.slice(0, scraped?.provinces.length)
-    const isWhole = (list) => list?.length > 0 && list.every(isComplete)
-    // a half-broken page must not replace a whole day, nor another site minhngoc's numbers
-    if (isWhole(saved?.provinces) ? !scraped || !isWhole(provinces) : !scraped && !isWhole(provinces)) {
+    provinces = provinces.slice(0, lists[0].length || undefined)
+    // a half-broken page must not take numbers away, nor another site alone replace minhngoc's
+    const had = countNumbers(saved?.provinces ?? [])
+    const has = countNumbers(provinces)
+    if (has < had || (has === had && lists[0].length === 0)) {
       provinces = saved?.provinces
     }
-    if (!provinces) {
+    if (!provinces || countNumbers(provinces) === 0) {
       return
     }
   }
@@ -321,6 +340,11 @@ function ictNow() {
 
 // a day is final once its date is behind us, or once today's draw window has closed
 export function isFinal(iso) {
+  return isPast(iso, FINAL_MINUTE_ICT)
+}
+
+// true for any earlier day, and for today from that minute (ICT) on
+function isPast(iso, minute) {
   const now = ictNow()
   const today = now.slice(0, 10)
   if (iso < today) {
@@ -330,5 +354,5 @@ export function isFinal(iso) {
     return false
   }
   const minutes = Number(now.slice(11, 13)) * 60 + Number(now.slice(14, 16))
-  return minutes >= FINAL_MINUTE_ICT
+  return minutes >= minute
 }

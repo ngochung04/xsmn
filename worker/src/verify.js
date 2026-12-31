@@ -1,5 +1,6 @@
-// Cross-checks a day's results: a province is settled once two independent sites publish the
-// same 18 numbers, and a day is verified once every province is settled.
+// Cross-checks a day's results prize by prize: a prize is settled once two independent sites
+// publish the same complete set of numbers, and a day is verified once every prize of every
+// province is settled. Works on half-drawn days too: what is settled so far is already used.
 
 // [how many numbers, how many digits each] - the order is also the row order on every site
 const PRIZES = {
@@ -76,11 +77,11 @@ export function parseTable(html, marker) {
   return provinces
 }
 
-export function isComplete(province) {
-  return Object.entries(PRIZES).every(([key, [count, digits]]) => {
-    const numbers = province.prizes[key] ?? []
-    return numbers.length === count && numbers.every((n) => n.length === digits)
-  })
+const isPrizeComplete = (key, numbers) =>
+  numbers.length === PRIZES[key][0] && numbers.every((n) => n.length === PRIZES[key][1])
+
+export function countNumbers(provinces) {
+  return provinces.flatMap((province) => Object.values(province.prizes).flat()).length
 }
 
 // "TP. HCM", "TPHCM" and "Hồ Chí Minh" are one province
@@ -95,14 +96,25 @@ export function provinceKey(name) {
 }
 
 // sites may list the numbers inside one prize in a different order
-function fingerprint(province) {
-  return Object.keys(PRIZES)
-    .map((key) => [...province.prizes[key]].sort().join())
-    .join('|')
+const fingerprint = (numbers) => [...numbers].sort().join()
+
+// versions: one prize as each source shows it, the preferred source first
+function vote(key, versions) {
+  const complete = versions.filter((numbers) => isPrizeComplete(key, numbers))
+  const agreed = complete.find(
+    (a) => complete.filter((b) => fingerprint(a) === fingerprint(b)).length >= 2,
+  )
+  if (agreed) {
+    return { numbers: agreed, settled: true }
+  }
+  // not settled: show the source that is furthest along, the preferred one when level
+  const drawn = versions.map((numbers) => numbers.filter((n) => n.length === PRIZES[key][1]))
+  const longest = Math.max(...drawn.map((numbers) => numbers.length))
+  return { numbers: drawn.find((numbers) => numbers.length === longest), settled: false }
 }
 
-// lists: each source's provinces, the preferred source first.
-// Returns every province seen, with the agreed numbers wherever two sources agree.
+// lists: each source's provinces, the preferred source first. Returns every province seen, the
+// preferred source's own first.
 export function agree(iso, lists) {
   const byKey = new Map()
   for (const list of lists) {
@@ -112,21 +124,18 @@ export function agree(iso, lists) {
     }
   }
 
-  let settled = 0
+  let allSettled = true
   const provinces = [...byKey.values()].map((versions) => {
-    const complete = versions.filter(isComplete)
-    const agreed = complete.find(
-      (a) => complete.filter((b) => fingerprint(a) === fingerprint(b)).length >= 2,
-    )
-    if (!agreed) {
-      return versions[0]
+    const prizes = {}
+    for (const key of Object.keys(PRIZES)) {
+      const result = vote(key, versions.map((province) => province.prizes[key] ?? []))
+      prizes[key] = result.numbers
+      allSettled &&= result.settled
     }
-    settled += 1
-    // keep the preferred source's name and code even when its numbers were outvoted
-    return { ...versions[0], prizes: agreed.prizes }
+    return { ...versions[0], prizes }
   })
 
   // ponytail: draw schedule as a count, 4 provinces on Saturday and 3 otherwise
   const expected = new Date(iso).getUTCDay() === 6 ? 4 : 3
-  return { provinces, verified: settled === expected && provinces.length === expected }
+  return { provinces, verified: allSettled && provinces.length === expected }
 }

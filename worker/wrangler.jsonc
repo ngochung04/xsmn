@@ -3,8 +3,8 @@
   "main": "src/index.js",
   "compatibility_date": "2026-10-01",
   "kv_namespaces": [{ "binding": "CACHE", "id": "5b0199a6d9174752a60e9cd4669c7ff2" }],
-  // Every 5 minutes 16:00-17:55 ICT: XSMN draws 16:10-16:40 ICT, so runs before 16:45 do nothing.
-  // From then on each run stores today and cross-checks it until it is verified.
+  // Every 5 minutes 16:00-17:55 ICT: XSMN draws 16:10-16:40 ICT, so runs before 16:10 do nothing.
+  // From then on each run reads all three sites and compares them, until today is verified.
   // 08:00 ICT: checks yesterday again. Must match MORNING_CRON in src/index.js.
   "triggers": { "crons": ["*/5 9-10 * * *", "0 1 * * *"] }
 }
