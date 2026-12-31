@@ -49,6 +49,8 @@ jobs:
         run: npm ci
 
       - name: Build web app
+        env:
+          VITE_API_TOKEN: ${{ secrets.API_TOKEN }}
         run: npm run build
 
       - name: Sync Capacitor

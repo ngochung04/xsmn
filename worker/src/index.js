@@ -11,6 +11,7 @@ const FINAL_MINUTE_ICT = 16 * 60 + 45
 const HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, OPTIONS',
+  'access-control-allow-headers': 'authorization',
   'content-type': 'application/json; charset=utf-8',
 }
 
@@ -18,6 +19,14 @@ export default {
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: HEADERS })
+    }
+
+    // no API_TOKEN secret -> open; setting the secret turns enforcement on (docs/releasing.md)
+    if (env.API_TOKEN && request.headers.get('authorization') !== `Bearer ${env.API_TOKEN}`) {
+      return new Response(JSON.stringify({ error: 'unauthorized' }), {
+        status: 401,
+        headers: HEADERS,
+      })
     }
 
     const asked = new URL(request.url).searchParams.get('date')

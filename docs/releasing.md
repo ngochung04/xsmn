@@ -20,3 +20,21 @@ The same push starts the Android workflow, which builds a signed release APK and
 - `ANDROID_KEYSTORE_PASSWORD`: the password of the keystore and its key.
 
 Keep the keystore and its password backed up outside this repository. Android only installs an update over an app signed with the same key, so losing it means every user has to uninstall first. An app installed from an older debug APK also has to be uninstalled once.
+
+## API token
+
+The app sends `Authorization: Bearer <token>` to the `xsmn-api` Worker. The token is baked into the web build from `VITE_API_TOKEN`, which both workflows read from the `API_TOKEN` repository secret. Local builds read it from `.env`. Anyone can extract it from the public APK or OTA bundle, so it only deters casual use of the API.
+
+The Worker checks the token only when its own `API_TOKEN` secret is set. The Worker workflow copies it from the same repository secret on every deploy, so there is no second value to manage. Turn it on in this order, otherwise installed apps stop loading results:
+
+1. Leave the `API_TOKEN` repository secret unset and release. This deploys a Worker that accepts the `Authorization` header but does not require it.
+2. Once the Worker workflow has succeeded, add the `API_TOKEN` repository secret and release again. This ships the token in the app.
+3. Wait until installed apps have updated, then run the Worker workflow by hand (Actions > Worker > Run workflow). The Worker requires the token from then on, and older app versions get a 401.
+
+Any push that changes `worker/` between steps 2 and 3 also turns enforcement on.
+
+To turn enforcement off again, delete the `API_TOKEN` repository secret, then run `npx wrangler secret delete API_TOKEN` in `worker/`.
+
+## Worker
+
+A push to `main` that changes `worker/` tests and deploys the Worker. It needs one repository secret, `CLOUDFLARE_API_TOKEN`: create it in the Cloudflare dashboard (My Profile > API Tokens) from the "Edit Cloudflare Workers" template, limited to the account that owns `xsmn-api`.

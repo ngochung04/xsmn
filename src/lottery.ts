@@ -15,8 +15,14 @@ const API = (
   import.meta.env.VITE_LOTTERY_API ?? 'https://xsmn-api.playgroup.workers.dev'
 ).replace(/\/$/, '')
 
+// baked in at build time, so anyone can read it out of the APK/OTA bundle: a speed bump, not a secret
+const TOKEN = import.meta.env.VITE_API_TOKEN
+
 async function request(query: string): Promise<Day[]> {
-  const res = await fetch(`${API}${query}`, { cache: 'no-cache' })
+  const res = await fetch(`${API}${query}`, {
+    cache: 'no-cache',
+    headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : undefined,
+  })
   if (res.status === 404) {
     throw new Error('Không có kết quả cho ngày này')
   }

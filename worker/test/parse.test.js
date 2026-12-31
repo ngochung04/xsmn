@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isFinal, parseDays, toIso } from '../src/index.js'
+import worker, { isFinal, parseDays, toIso } from '../src/index.js'
 
 const HTML = `<div class="box_kqxs">
   <div class="title"><a>KẾT QUẢ XỔ SỐ Miền Nam</a> - <a href="/x">03/11/2026</a></div>
@@ -56,4 +56,28 @@ test('isFinal: past is final, future is not, today depends on the 16:45 ICT cuto
   } finally {
     Date.now = realNow
   }
+})
+
+// ?date=nope stops at the 400 check, so a request that passes auth never reaches KV or upstream
+const call = (env, init) => worker.fetch(new Request('https://api.test/?date=nope', init), env, {})
+const bearer = (token) => ({ headers: { authorization: `Bearer ${token}` } })
+
+test('auth: enforced only when API_TOKEN is set', async () => {
+  assert.equal((await call({})).status, 400)
+  assert.equal((await call({}, bearer('any'))).status, 400)
+
+  const env = { API_TOKEN: 'secret' }
+  assert.equal((await call(env, bearer('secret'))).status, 400)
+  assert.equal((await call(env, bearer('wrong'))).status, 401)
+
+  const missing = await call(env)
+  assert.equal(missing.status, 401)
+  assert.equal(missing.headers.get('access-control-allow-origin'), '*')
+})
+
+test('auth: preflight needs no token and allows the Authorization header', async () => {
+  const res = await call({ API_TOKEN: 'secret' }, { method: 'OPTIONS' })
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('access-control-allow-origin'), '*')
+  assert.match(res.headers.get('access-control-allow-headers') ?? '', /authorization/i)
 })
