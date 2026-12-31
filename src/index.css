@@ -266,6 +266,32 @@ header {
   }
 }
 
+#apk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+  background: #e6f4ff;
+}
+
+#apk[hidden] {
+  display: none;
+}
+
+#apk span {
+  flex: 1;
+}
+
+#apk button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: #0958d9;
+  font: inherit;
+  font-weight: 700;
+}
+
 #toast {
   position: fixed;
   inset: auto 0 0;

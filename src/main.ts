@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import './index.css'
-import { markAppReady, syncUpdate } from './ota.ts'
+import { markAppReady, prepareApkUpdate, syncUpdate } from './ota.ts'
 import { fetchDay, fetchRecent, savedRecent } from './lottery.ts'
 import type { Day } from './lottery.ts'
 
@@ -23,6 +23,9 @@ const ui = {
   dateInput: requiredElement('#date-input', HTMLInputElement),
   dayLabel: requiredElement('#day-label', HTMLElement),
   board: requiredElement('#board', HTMLElement),
+  apk: requiredElement('#apk', HTMLElement),
+  apkInstall: requiredElement('#apk-install', HTMLButtonElement),
+  apkClose: requiredElement('#apk-close', HTMLButtonElement),
   error: requiredElement('#error', HTMLElement),
   toast: requiredElement('#toast', HTMLElement),
 }
@@ -334,13 +337,37 @@ async function autoUpdate() {
   }
 }
 
+// closing the notice hides it until the app starts again
+let installApk: (() => Promise<void>) | undefined
+let apkClosed = false
+
+async function offerApkUpdate() {
+  if (installApk || apkClosed) {
+    return
+  }
+  installApk = await prepareApkUpdate()
+  ui.apk.hidden = !installApk
+}
+
+ui.apkInstall.addEventListener('click', () => {
+  installApk?.().catch(() => showToast('Không mở được màn hình cài đặt'))
+})
+
+ui.apkClose.addEventListener('click', () => {
+  apkClosed = true
+  ui.apk.hidden = true
+})
+
 function startAutoUpdate() {
   // notifyAppReady must resolve first: if the native side times out waiting for it,
   // it rolls the current bundle back and a relaunch would re-download the same update
-  void markAppReady().then(() => syncUpdate(true))
+  void markAppReady()
+    .then(() => syncUpdate(true))
+    .then(offerApkUpdate)
   window.clearInterval(autoCheckTimer)
   autoCheckTimer = window.setInterval(() => {
     void autoUpdate()
+    void offerApkUpdate()
   }, AUTO_CHECK_MS)
 }
 

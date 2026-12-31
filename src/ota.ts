@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import { CapacitorUpdater } from '@capgo/capacitor-updater'
 import { version as packagedVersion } from '../package.json'
 
@@ -158,6 +158,54 @@ export async function syncUpdate(
       await CapacitorUpdater.next({ id: bundle.id })
     }
     return result.update.version
+  } catch {
+    return undefined
+  }
+}
+
+// android/app/src/main/java/.../ApkUpdaterPlugin.java
+const ApkUpdater = registerPlugin<{
+  current(): Promise<{ version: string }>
+  download(options: { url: string; version: string }): Promise<void>
+  install(): Promise<void>
+}>('ApkUpdater')
+
+export function findApk(release: GithubRelease): AvailableUpdate | undefined {
+  for (const asset of release.assets) {
+    const version = /^xsmn-(\d+\.\d+\.\d+)\.apk$/.exec(asset.name)?.[1]
+    if (version) {
+      return { version, url: asset.browser_download_url }
+    }
+  }
+  return undefined
+}
+
+// When the installed APK is outdated: downloads the new one and returns what opens the installer.
+// Never throws, a failed download is tried again at the next check.
+export async function prepareApkUpdate(): Promise<(() => Promise<void>) | undefined> {
+  if (Capacitor.getPlatform() !== 'android') {
+    return undefined
+  }
+
+  try {
+    const apk = findApk(await fetchLatestGithubRelease(githubRepo()))
+    if (!apk) {
+      return undefined
+    }
+    // APKs up to 0.0.15 lack the plugin, so there the browser has to download the new one
+    if (!Capacitor.isPluginAvailable('ApkUpdater')) {
+      return isNewerVersion(apk.version, '0.0.15')
+        ? async () => {
+            window.open(apk.url, '_blank')
+          }
+        : undefined
+    }
+    const { version } = await ApkUpdater.current()
+    if (!isNewerVersion(apk.version, version)) {
+      return undefined
+    }
+    await ApkUpdater.download(apk)
+    return () => ApkUpdater.install()
   } catch {
     return undefined
   }
