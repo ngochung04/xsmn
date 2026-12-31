@@ -23,7 +23,6 @@ const ui = {
   dateInput: requiredElement('#date-input', HTMLInputElement),
   dayLabel: requiredElement('#day-label', HTMLElement),
   board: requiredElement('#board', HTMLElement),
-  status: requiredElement('#status', HTMLElement),
   error: requiredElement('#error', HTMLElement),
   toast: requiredElement('#toast', HTMLElement),
 }
@@ -72,7 +71,6 @@ function todayIso(): string {
 
 function renderLoading() {
   ui.board.replaceChildren()
-  ui.status.hidden = true
   const wrap = document.createElement('div')
   wrap.className = 'board-loading'
   const spinner = document.createElement('div')
@@ -150,22 +148,42 @@ function renderTabs() {
   ui.pickMain.textContent = picked
     ? `${active.slice(8, 10)}/${active.slice(5, 7)}`
     : 'Ngày'
+  renderStamp()
+}
+
+function statusText(day: Day): string {
+  return day.verified ? 'Đã đối chiếu' : 'Chưa đối chiếu'
+}
+
+// on the chip of the day being shown, in the strip or the picker; none while that day loads
+function renderStamp() {
+  document.querySelector('.stamp')?.remove()
+  if (!current || toIso(current.date) !== ui.dateInput.value) {
+    return
+  }
+  const stamp = document.createElement('span')
+  stamp.className = current.verified ? 'stamp is-verified' : 'stamp'
+  // screen readers get it from the day label
+  stamp.setAttribute('aria-hidden', 'true')
+  // an SVG, to scale to the cell; the view box is the outline of the rotated stamp
+  stamp.innerHTML = `<svg viewBox="-53.5 -30.5 107 61"><g transform="rotate(-10)">
+    <rect x="-49" y="-21" width="98" height="42" rx="5" />
+    <text y="-3">${current.verified ? 'ĐÃ' : 'CHƯA'}</text>
+    <text y="15" textLength="88" lengthAdjust="spacingAndGlyphs">ĐỐI CHIẾU</text>
+  </g></svg>`
+  document.querySelector('.chip.is-on')?.append(stamp)
 }
 
 function renderBoard() {
   const day = current
   ui.board.replaceChildren()
-  ui.status.hidden = !day
+  renderStamp()
   if (!day) {
     ui.dayLabel.textContent = 'Xổ số miền Nam'
     return
   }
 
-  ui.dayLabel.textContent = `Xổ số miền Nam ${day.weekday}, ${day.date}`
-  ui.status.classList.toggle('is-verified', day.verified === true)
-  ui.status.textContent = day.verified
-    ? 'Đã đối chiếu nhiều nguồn'
-    : 'Đang đối chiếu, số có thể thay đổi'
+  ui.dayLabel.textContent = `Xổ số miền Nam ${day.weekday}, ${day.date}. ${statusText(day)}`
 
   const table = document.createElement('table')
   table.className = 'kq'
