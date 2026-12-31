@@ -23,6 +23,7 @@ const ui = {
   dateInput: requiredElement('#date-input', HTMLInputElement),
   dayLabel: requiredElement('#day-label', HTMLElement),
   board: requiredElement('#board', HTMLElement),
+  status: requiredElement('#status', HTMLElement),
   error: requiredElement('#error', HTMLElement),
   toast: requiredElement('#toast', HTMLElement),
 }
@@ -71,6 +72,7 @@ function todayIso(): string {
 
 function renderLoading() {
   ui.board.replaceChildren()
+  ui.status.hidden = true
   const wrap = document.createElement('div')
   wrap.className = 'board-loading'
   const spinner = document.createElement('div')
@@ -153,12 +155,17 @@ function renderTabs() {
 function renderBoard() {
   const day = current
   ui.board.replaceChildren()
+  ui.status.hidden = !day
   if (!day) {
     ui.dayLabel.textContent = 'Xổ số miền Nam'
     return
   }
 
   ui.dayLabel.textContent = `Xổ số miền Nam ${day.weekday}, ${day.date}`
+  ui.status.classList.toggle('is-verified', day.verified === true)
+  ui.status.textContent = day.verified
+    ? 'Đã đối chiếu nhiều nguồn'
+    : 'Đang đối chiếu, số có thể thay đổi'
 
   const table = document.createElement('table')
   table.className = 'kq'
@@ -318,6 +325,20 @@ function startAutoUpdate() {
     void autoUpdate()
   }, AUTO_CHECK_MS)
 }
+
+// today's numbers can still change until the server has cross-checked them
+window.setInterval(() => {
+  const newest = recent[0]
+  if (
+    document.visibilityState === 'visible' &&
+    navigator.onLine &&
+    newest &&
+    !newest.verified &&
+    toIso(newest.date) === todayIso()
+  ) {
+    void loadRecent()
+  }
+}, 60 * 1000)
 
 void loadRecent()
 

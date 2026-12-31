@@ -8,6 +8,8 @@ export type Day = {
   date: string
   weekday: string
   provinces: Province[]
+  // at least two sites published the same numbers; missing on copies saved by older versions
+  verified?: boolean
 }
 
 // ponytail: prod URL is the default; VITE_LOTTERY_API only exists for pointing at wrangler dev

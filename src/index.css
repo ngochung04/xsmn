@@ -6,6 +6,7 @@
   --bar-h: 46px;
   --head-h: 32px;
   --label-w: 32px;
+  --status-h: 24px;
   --chip-fs: clamp(12px, 3.7vw, 14px);
   /* Android WebView < 140 reports env() as 0; Capacitor injects --safe-area-inset-* instead */
   --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
@@ -138,7 +139,7 @@ header {
   /* vh, not dvh: a WebView has no collapsing toolbar, and old WebViews lack dvh */
   --col: calc((100vw - var(--safe-left) - var(--safe-right) - var(--label-w)) / var(--cols, 3));
   --fit: calc(
-    (100vh - var(--bar-h) - var(--head-h) - var(--safe-top) - var(--safe-bottom)) / 18
+    (100vh - var(--bar-h) - var(--head-h) - var(--status-h) - var(--safe-top) - var(--safe-bottom)) / 18
   );
   /* 4.4: six digits at the 1.3x system font scale, 1.24: line height plus cell padding */
   --num: clamp(18px, min(var(--col) / 4.4, var(--fit) / 1.24), 60px);
@@ -201,6 +202,21 @@ header {
 .is-special th {
   background: #fff1f0;
   color: #cf1322;
+}
+
+#status {
+  overflow: hidden;
+  height: var(--status-h);
+  color: #8a5300;
+  font-size: 13px;
+  line-height: var(--status-h);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#status.is-verified {
+  color: #237804;
 }
 
 #error {
