@@ -5,10 +5,12 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
 const dryRun = args.includes('--dry-run')
-const bump = args.filter((arg) => arg !== '--dry-run')[0] ?? 'patch'
+const force = args.includes('--force')
+const bumps = args.filter((arg) => !['--dry-run', '--force'].includes(arg))
+const bump = bumps[0] ?? 'patch'
 
-if (args.filter((arg) => arg !== '--dry-run').length > 1 || !['patch', 'minor', 'major'].includes(bump)) {
-  throw new Error('Usage: npm run release -- [patch|minor|major] [--dry-run]')
+if (bumps.length > 1 || !['patch', 'minor', 'major'].includes(bump)) {
+  throw new Error('Usage: npm run release -- [patch|minor|major] [--force] [--dry-run]')
 }
 
 const git = (gitArgs, options = {}) => {
@@ -98,13 +100,49 @@ if (!branch) {
 }
 git(['remote', 'get-url', 'origin'])
 
-if (dryRun) {
-  console.log(`Would release ${tag} (Android versionCode ${nextVersionCode}) from ${branch}`)
+if (!dryRun && git(['status', '--porcelain', '--untracked-files=normal'])) {
+  throw new Error('Working tree is not clean; commit or stash changes before releasing')
+}
+
+const changedSince = (base, paths) =>
+  git(['diff', '--name-only', base, 'HEAD', '--', ...paths]).split('\n').filter(Boolean)
+
+// the APK keeps its version, and is not built again, until something changes that only an APK
+// can carry
+const apkVersion = /^[ \t]*versionName[ \t]+"([^"]*)"/m.exec(gradle)[1]
+const lastApk = git(['log', '-1', '--format=%H', '-G', 'versionName', '--', 'android/app/build.gradle'])
+const plugins = (lock) =>
+  Object.entries(lock.packages)
+    .filter(([path]) => /^node_modules\/@(capacitor|capgo)\//.test(path))
+    .map(([path, { version }]) => `${path.slice('node_modules/'.length)}@${version}`)
+const pluginsBefore = plugins(JSON.parse(git(['show', `${lastApk}:package-lock.json`])))
+const pluginsNow = plugins(lockJson)
+const nativeChanges = [
+  ...changedSince(lastApk, ['android', 'capacitor.config.ts']),
+  ...pluginsNow.filter((plugin) => !pluginsBefore.includes(plugin)),
+  ...pluginsBefore.filter((plugin) => !pluginsNow.includes(plugin)).map((plugin) => `${plugin} (before)`),
+]
+const buildApk = nativeChanges.length > 0
+
+// everything that is not known to stay out of the app counts as a change
+const lastTag = `v${latestTagParts.join('.')}`
+const appChanges = git(['tag', '--list', lastTag])
+  ? changedSince(lastTag, ['.', ':!worker', ':!docs', ':!scripts', ':!.github', ':!*.md'])
+  : ['no earlier release']
+if (appChanges.length === 0 && !buildApk && !force) {
+  console.log(`Nothing in the app changed since ${lastTag}. Worker changes only need a push to ${branch}.`)
+  console.log('Add --force to release anyway, for example after changing the API_TOKEN secret.')
   process.exit(0)
 }
 
-if (git(['status', '--porcelain', '--untracked-files=normal'])) {
-  throw new Error('Working tree is not clean; commit or stash changes before releasing')
+console.log(
+  buildApk
+    ? `APK: build ${nextVersion} (versionCode ${nextVersionCode}), changed:\n  ${nativeChanges.join('\n  ')}`
+    : `APK: unchanged, reuse ${apkVersion}`,
+)
+if (dryRun) {
+  console.log(`Would release ${tag} from ${branch}`)
+  process.exit(0)
 }
 
 packageJson.version = nextVersion
@@ -112,7 +150,9 @@ lockJson.version = nextVersion
 lockJson.packages[''].version = nextVersion
 writeFileSync(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`)
 writeFileSync(lockPath, `${JSON.stringify(lockJson, null, 2)}\n`)
-writeFileSync(gradlePath, finalGradle)
+if (buildApk) {
+  writeFileSync(gradlePath, finalGradle)
+}
 
 git(['add', 'package.json', 'package-lock.json', 'android/app/build.gradle'])
 git(['commit', '-m', `chore(release): ${tag}`], { stdio: 'inherit' })

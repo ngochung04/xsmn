@@ -2,13 +2,8 @@ name: Android
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'android/**'
-      - 'capacitor.config.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/android.yml'
+    tags:
+      - 'v*.*.*'
   workflow_dispatch:
 
 permissions:
@@ -19,10 +14,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # The release script raises versionName only when the native app changed, so an APK of that
+  # version in an earlier release is still up to date. A run started by hand always builds.
+  check:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      apk: ${{ steps.find.outputs.apk }}
+      source: ${{ steps.find.outputs.source }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Look for an APK of this version
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          VERSION="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]*)".*/\1/p' android/app/build.gradle)"
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected version"
+            exit 1
+          fi
+          APK="xsmn-${VERSION}.apk"
+          SOURCE=""
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAGS="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
+              --jq ".[] | select(any(.assets[]; .name == \"${APK}\")) | .tag_name")"
+            SOURCE="${TAGS%%$'\n'*}"
+          fi
+          echo "${APK}: ${SOURCE:-build}"
+          echo "apk=${APK}" >> "${GITHUB_OUTPUT}"
+          echo "source=${SOURCE}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: check
+    if: needs.check.outputs.source == ''
+    runs-on: ubuntu-latest
     env:
       OTA_GITHUB_REPO: ${{ github.repository }}
 
@@ -78,46 +109,46 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Read version
-        id: version
-        run: echo "version=$(node -p "require('./package.json').version")" >> "${GITHUB_OUTPUT}"
-
   # Separate job so the write token is never exposed to npm packages or Gradle plugins.
   release:
-    needs: build
+    needs: [check, build]
+    # build is skipped when there is an APK to reuse
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.check.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
       - name: Download release APK
+        if: needs.check.outputs.source == ''
         uses: actions/download-artifact@v8
         with:
           name: android-release-apk
 
-      # The OTA workflow creates the release from the same push and finishes first.
+      # The OTA workflow creates the release from the same tag.
       - name: Attach APK to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.build.outputs.version }}
+          APK: ${{ needs.check.outputs.apk }}
+          SOURCE: ${{ needs.check.outputs.source }}
         run: |
-          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Unexpected version"
-            exit 1
-          fi
-          TAG="v${VERSION}"
-          APK="xsmn-${VERSION}.apk"
-          for _ in {1..12}; do
+          TAG="${GITHUB_REF_NAME}"
+          for _ in {1..60}; do
             gh release view "${TAG}" > /dev/null 2>&1 && break
             sleep 10
           done
-          gh release edit "${TAG}" --title "XSMN ${VERSION}"
           ASSETS="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
-          # never replace a published APK: a push without a version bump builds the same version again
+          # never replace a published APK, for example when this workflow runs again
           if grep -qxF "${APK}" <<< "${ASSETS}"; then
             echo "${TAG} already has ${APK}"
             exit 0
           fi
-          mv app-release.apk "${APK}"
+          if [[ -n "${SOURCE}" ]]; then
+            gh release download "${SOURCE}" --pattern "${APK}"
+          else
+            mv app-release.apk "${APK}"
+          fi
           gh release upload "${TAG}" "${APK}"
