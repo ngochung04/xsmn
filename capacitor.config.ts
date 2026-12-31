@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
-  appId: 'com.example.starter',
-  appName: 'Xổ Số Miền Nam',
+  appId: 'io.github.ngochung04.xsmn',
+  appName: 'XSMN',
   webDir: 'dist',
   backgroundColor: '#f8fafc',
   plugins: {

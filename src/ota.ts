@@ -28,7 +28,7 @@ export const OTA_ASSET_NAME = 'ota-bundle.zip'
 export function githubRepo(): string {
   return (
     import.meta.env.OTA_GITHUB_REPO?.trim() ||
-    'ngochung04/react-capacitor-base'
+    'ngochung04/xsmn'
   )
 }
 
@@ -169,7 +169,7 @@ async function fetchLatestGithubRelease(repo: string): Promise<GithubRelease> {
     {
       headers: {
         Accept: 'application/vnd.github+json',
-        'User-Agent': 'starter-app-ota',
+        'User-Agent': 'xsmn-ota',
       },
     },
   )

@@ -105,12 +105,12 @@ jobs:
             exit 1
           fi
           TAG="v${VERSION}"
-          APK="xo-so-mien-nam-${VERSION}.apk"
+          APK="xsmn-${VERSION}.apk"
           for _ in {1..12}; do
             gh release view "${TAG}" > /dev/null 2>&1 && break
             sleep 10
           done
-          gh release edit "${TAG}" --title "Xổ Số Miền Nam ${VERSION}"
+          gh release edit "${TAG}" --title "XSMN ${VERSION}"
           ASSETS="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
           # never replace a published APK: a push without a version bump builds the same version again
           if grep -qxF "${APK}" <<< "${ASSETS}"; then

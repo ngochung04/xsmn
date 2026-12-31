@@ -85,6 +85,6 @@ jobs:
             TAG="${VERSION}"
           fi
           gh release create "${TAG}" ota-bundle.zip \
-            --title "Xổ Số Miền Nam ${VERSION}" \
+            --title "XSMN ${VERSION}" \
             --notes "Web bundle ${VERSION}. The app checks GitHub Releases for this zip." \
             --latest

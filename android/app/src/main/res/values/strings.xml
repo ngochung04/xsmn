@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Xổ Số Miền Nam</string>
-    <string name="title_activity_main">Xổ Số Miền Nam</string>
-    <string name="package_name">com.example.starter</string>
-    <string name="custom_url_scheme">com.example.starter</string>
+    <string name="app_name">XSMN</string>
+    <string name="title_activity_main">XSMN</string>
+    <string name="package_name">io.github.ngochung04.xsmn</string>
+    <string name="custom_url_scheme">io.github.ngochung04.xsmn</string>
 </resources>

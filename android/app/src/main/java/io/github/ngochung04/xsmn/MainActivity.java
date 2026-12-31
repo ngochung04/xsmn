@@ -1,4 +1,4 @@
-package com.example.starter;
+package io.github.ngochung04.xsmn;
 
 import com.getcapacitor.BridgeActivity;
 
